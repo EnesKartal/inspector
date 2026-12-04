@@ -16,7 +16,14 @@ export interface ConvexPromptArgumentEntry {
 
 const PROMPT_OVERRIDE_CHECK_IDS = [
   "prompt-image-data-base64",
+  "prompt-embedded-resource-mime-type",
 ] as const satisfies readonly MCPCheckId[];
+
+export function isPromptOverrideCheck(
+  checkId: string,
+): checkId is (typeof PROMPT_OVERRIDE_CHECK_IDS)[number] {
+  return PROMPT_OVERRIDE_CHECK_IDS.some((id) => id === checkId);
+}
 
 export function promptSelectionInputStatus(
   hasSelection: boolean,

@@ -158,14 +158,17 @@ describe("useConformanceServerData", () => {
       },
     });
   });
-  it("encodes prompt arguments as entries and safely decodes legacy records", async () => {
+  it("encodes both prompt overrides as entries and safely decodes legacy records", async () => {
+    const checkId = "prompt-embedded-resource-mime-type";
+    const imageOverride = { promptName: "image-prompt" };
     const promptArguments = Object.fromEntries([
       ["__proto__", "prototype-value"],
       ["$locale", "es"],
       ["año", "2026"],
     ]);
     const promptOverrides = {
-      "prompt-image-data-base64": {
+      "prompt-image-data-base64": imageOverride,
+      [checkId]: {
         promptName: " hello-prompt ",
         arguments: promptArguments,
       },
@@ -176,7 +179,8 @@ describe("useConformanceServerData", () => {
     }));
     const encodedInputs = {
       promptOverrides: {
-        "prompt-image-data-base64": {
+        "prompt-image-data-base64": imageOverride,
+        [checkId]: {
           promptName: " hello-prompt ",
           arguments: encodedArguments,
         },
@@ -199,7 +203,7 @@ describe("useConformanceServerData", () => {
       expect(loaded.inputs.promptOverrides).toEqual(promptOverrides);
       expect(
         Object.hasOwn(
-          loaded.inputs.promptOverrides!["prompt-image-data-base64"].arguments!,
+          loaded.inputs.promptOverrides![checkId].arguments!,
           "__proto__",
         ),
       ).toBe(true);
@@ -207,14 +211,7 @@ describe("useConformanceServerData", () => {
 
     client.query.mockResolvedValue({
       ...row,
-      defaultInputs: {
-        promptOverrides: {
-          "prompt-image-data-base64": {
-            promptName: " hello-prompt ",
-            arguments: promptArguments,
-          },
-        },
-      },
+      defaultInputs: { promptOverrides },
     });
     const legacyBrowser = renderHook(() => useConformanceServerData(props));
     await act(async () => {
@@ -222,7 +219,7 @@ describe("useConformanceServerData", () => {
       expect(loaded.inputs.promptOverrides).toEqual(promptOverrides);
       expect(
         Object.hasOwn(
-          loaded.inputs.promptOverrides!["prompt-image-data-base64"].arguments!,
+          loaded.inputs.promptOverrides![checkId].arguments!,
           "__proto__",
         ),
       ).toBe(true);

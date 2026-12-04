@@ -1,5 +1,15 @@
+import {
+  SdkError,
+  SdkErrorCode,
+  specTypeSchemas,
+  type GetPromptResult,
+} from "@modelcontextprotocol/client";
+import { PROTOCOL_CHECK_CATALOG } from "../../conformance-catalog.js";
 import type { MCPClientCheckDefinition } from "../types.js";
-import { AUTHORIZATION_REQUIRED_MESSAGE, isAuthorizationRefusal } from "../../conformance-authorization.js";
+import {
+  AUTHORIZATION_REQUIRED_MESSAGE,
+  isAuthorizationRefusal,
+} from "../../conformance-authorization.js";
 import { loginRequiredDetails } from "../../conformance-login.js";
 import { needsSetupDetails } from "../../conformance-input.js";
 import { RawPromptResultCapture } from "../../mcp-client-manager/prompt-response-observer.js";
@@ -15,6 +25,8 @@ import {
 } from "./helpers.js";
 
 const PROMPT_IMAGE_DATA_CHECK_ID = "prompt-image-data-base64" as const;
+const PROMPT_EMBEDDED_RESOURCE_MIME_CHECK_ID =
+  "prompt-embedded-resource-mime-type" as const;
 
 function isStandardBase64(data: string): boolean {
   if (data.length % 4 !== 0) return false;
@@ -42,6 +54,40 @@ type PromptRequestFailure = { promptName: string; message: string };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+async function promptWithRejectedMimeType(
+  raw: unknown,
+  era: "legacy" | "modern",
+): Promise<GetPromptResult | undefined> {
+  if (!isRecord(raw) || !Array.isArray(raw.messages)) return undefined;
+  if (era === "modern" && raw.resultType !== "complete") return undefined;
+  let rejectedMimeType = false;
+  const messages = raw.messages.map((message: unknown) => {
+    if (!isRecord(message)) return message;
+    const content = message.content;
+    if (!isRecord(content) || content.type !== "resource") return message;
+    const resource = content.resource;
+    if (
+      !isRecord(resource) ||
+      resource.mimeType === undefined ||
+      typeof resource.mimeType === "string"
+    )
+      return message;
+    rejectedMimeType = true;
+    return {
+      ...message,
+      content: { ...content, resource: { ...resource, mimeType: undefined } },
+    };
+  });
+  if (!rejectedMimeType) return undefined;
+  // Only grade a rejected reply if removing the nonstring MIME values makes
+  // the normal client's result schema accept it. Other errors stay ungraded.
+  const result = await specTypeSchemas.GetPromptResult["~standard"].validate({
+    ...raw,
+    messages,
+  });
+  return result.issues ? undefined : result.value;
 }
 
 function inspectPromptResult(
@@ -255,6 +301,140 @@ export const PROMPT_CHECKS: MCPClientCheckDefinition[] = [
         "The prompt response contained no image content.",
         { prompts: fixtures.map(({ promptName }) => promptName) },
       );
+    },
+  },
+  {
+    id: PROMPT_EMBEDDED_RESOURCE_MIME_CHECK_ID,
+    category: "prompts",
+    capability: "prompts",
+    ...PROTOCOL_CHECK_CATALOG[PROMPT_EMBEDDED_RESOURCE_MIME_CHECK_ID],
+    async run(ctx) {
+      const startedAt = Date.now();
+      const credentials = {
+        accessToken: ctx.config.accessToken,
+        headers: ctx.config.customHeaders,
+      };
+      const listError = ctx.listingErrors?.get("prompts");
+      if (listError && isAuthorizationRefusal(listError)) {
+        return couldNotRunResult(
+          this,
+          AUTHORIZATION_REQUIRED_MESSAGE,
+          loginRequiredDetails(listError, credentials),
+        );
+      }
+
+      const capabilityMissing = undeclaredCapabilityResult(
+        this,
+        ctx.initializationInfo?.serverCapabilities,
+        "prompts",
+      );
+      if (capabilityMissing) return capabilityMissing;
+
+      const selected =
+        ctx.config.promptOverrides?.[PROMPT_EMBEDDED_RESOURCE_MIME_CHECK_ID];
+      const promptGets = selected ? [selected] : ctx.config.fixtures.promptGets;
+      if (promptGets.length === 0) {
+        return couldNotRunResult(
+          this,
+          "Select a prompt for this check, then run again.",
+          needsSetupDetails("promptSelection"),
+        );
+      }
+
+      const promptNames = promptGets.map(({ promptName }) => promptName);
+      let embeddedResourceCount = 0;
+      const missingMimeType: Array<{
+        promptName: string;
+        messageIndex: number;
+      }> = [];
+      const unreadPromptNames: string[] = [];
+      let authorizationRefusal: unknown;
+
+      for (const prompt of promptGets) {
+        const rawResponse = new RawPromptResultCapture();
+        let result: GetPromptResult | undefined;
+        try {
+          result = await ctx.manager.getPrompt(
+            ctx.serverId,
+            {
+              name: prompt.promptName,
+              ...(prompt.arguments ? { arguments: prompt.arguments } : {}),
+            },
+            {
+              cacheMode: "bypass",
+              signal: ctx.config.signal,
+              rawResponseCapture: rawResponse,
+            },
+          );
+        } catch (error) {
+          if (isAuthorizationRefusal(error)) {
+            authorizationRefusal ??= error;
+            continue;
+          }
+          if (
+            error instanceof SdkError &&
+            error.code === SdkErrorCode.InvalidResult
+          ) {
+            result = await promptWithRejectedMimeType(
+              rawResponse.response,
+              ctx.config.era,
+            );
+          }
+          if (!result) {
+            unreadPromptNames.push(prompt.promptName);
+            continue;
+          }
+        }
+        result.messages.forEach((message, messageIndex) => {
+          if (message.content.type !== "resource") return;
+          const mimeType = message.content.resource.mimeType;
+          embeddedResourceCount += 1;
+          if (typeof mimeType !== "string" || mimeType.trim().length === 0) {
+            missingMimeType.push({
+              promptName: prompt.promptName,
+              messageIndex,
+            });
+          }
+        });
+      }
+
+      if (authorizationRefusal !== undefined) {
+        return couldNotRunResult(
+          this,
+          AUTHORIZATION_REQUIRED_MESSAGE,
+          loginRequiredDetails(authorizationRefusal, credentials),
+        );
+      }
+
+      if (missingMimeType.length > 0) {
+        return failedResult(
+          this,
+          Date.now() - startedAt,
+          "Add a nonblank MIME type to each embedded resource listed below.",
+          { missingMimeType },
+        );
+      }
+
+      if (unreadPromptNames.length > 0) {
+        return couldNotRunResult(
+          this,
+          "Could not read every selected prompt to check its embedded resources.",
+          { unreadPromptNames },
+        );
+      }
+
+      if (embeddedResourceCount === 0) {
+        return notApplicableResult(
+          this,
+          "Successful prompt results contained no embedded resource block.",
+          { promptNames },
+        );
+      }
+
+      return passedResult(this, Date.now() - startedAt, {
+        promptNames,
+        embeddedResourceCount,
+      });
     },
   },
 ];

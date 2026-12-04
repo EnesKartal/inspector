@@ -88,6 +88,10 @@ export const PROTOCOL_CHECK_CATALOG = {
     title: "Prompt Image Data Base64",
     description: "Prompt image data uses standard Base64 encoding.",
   },
+  "prompt-embedded-resource-mime-type": {
+    title: "Prompt Embedded Resource MIME Type Present",
+    description: "Each embedded resource has a nonblank MIME type.",
+  },
   "resources-list": {
     title: "Resources List",
     description: "Server lists resources with uri and name.",

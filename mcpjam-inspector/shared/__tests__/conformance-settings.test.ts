@@ -168,18 +168,19 @@ describe("stored probes", () => {
         promptName: "hello-prompt",
         arguments: { name: "Ada" },
       },
-      "future-prompt-check": { promptName: "preserved-sibling" },
+      "prompt-embedded-resource-mime-type": { promptName: "mime-prompt" },
     };
     const probes: ConformanceProbes = { promptOverrides };
     expect(decodeStoredProbes(encodeStoredProbes(probes))).toEqual(probes);
     expect(
       protocolRunOptions(
         probes,
-        { protocol: ["prompt-image-data-base64"] },
+        { protocol: ["prompt-embedded-resource-mime-type"] },
         "auto",
       ).promptOverrides,
     ).toEqual({
-      "prompt-image-data-base64": promptOverrides["prompt-image-data-base64"],
+      "prompt-embedded-resource-mime-type":
+        promptOverrides["prompt-embedded-resource-mime-type"],
     });
   });
 
@@ -187,26 +188,34 @@ describe("stored probes", () => {
     const saved: ConformanceProbes = {
       promptOverrides: {
         "prompt-image-data-base64": { promptName: "saved-prompt" },
-        "future-prompt-check": { promptName: "saved-future-prompt" },
+        "prompt-embedded-resource-mime-type": { promptName: "saved-mime" },
       },
     };
     const draft: ConformanceProbes = {
       promptOverrides: {
         "prompt-image-data-base64": { promptName: "draft-prompt" },
-        "future-prompt-check": { promptName: "draft-future-prompt" },
+        "prompt-embedded-resource-mime-type": { promptName: "draft-mime" },
       },
     };
     const updated = probesAfterRun(
       saved,
       draft,
-      { protocol: ["prompt-image-data-base64"] },
+      { protocol: ["prompt-embedded-resource-mime-type"] },
       "auto",
     );
 
     expect(updated.promptOverrides).toEqual({
-      "prompt-image-data-base64": { promptName: "draft-prompt" },
-      "future-prompt-check": { promptName: "saved-future-prompt" },
+      "prompt-image-data-base64": { promptName: "saved-prompt" },
+      "prompt-embedded-resource-mime-type": { promptName: "draft-mime" },
     });
+    expect(
+      probesAfterRun(
+        updated,
+        { promptOverrides: {} },
+        { protocol: ["prompt-embedded-resource-mime-type"] },
+        "auto",
+      ).promptOverrides,
+    ).toEqual({ "prompt-image-data-base64": { promptName: "saved-prompt" } });
   });
 
   it("refuses stored arguments that are not a JSON object", () => {

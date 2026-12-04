@@ -16,6 +16,7 @@ describe("MCPConformanceTest", () => {
   const OUTPUT_SCHEMA_CHECK = "modern-tool-output-schema-conformant";
   const LOGGING_CAPABILITY_CHECK = "logging-capability-declared";
   const PROMPT_IMAGE_CHECK = "prompt-image-data-base64";
+  const PROMPT_MIME_CHECK = "prompt-embedded-resource-mime-type";
   const appliesToThisServer = (id: keyof typeof CHECK_ERAS) =>
     CHECK_ERAS[id].includes("legacy") && id !== OUTPUT_SCHEMA_CHECK;
 
@@ -39,7 +40,8 @@ describe("MCPConformanceTest", () => {
         const expectedStatus =
           applies &&
           check.id !== LOGGING_CAPABILITY_CHECK &&
-          check.id !== PROMPT_IMAGE_CHECK
+          check.id !== PROMPT_IMAGE_CHECK &&
+          check.id !== PROMPT_MIME_CHECK
             ? "passed"
             : "skipped";
         expect([check.id, check.status]).toEqual([
@@ -50,6 +52,13 @@ describe("MCPConformanceTest", () => {
       expect(
         result.checks.find((check) => check.id === LOGGING_CAPABILITY_CHECK),
       ).toMatchObject({ status: "skipped", skipReason: "could-not-run" });
+      expect(
+        result.checks.find((check) => check.id === PROMPT_MIME_CHECK),
+      ).toMatchObject({
+        status: "skipped",
+        skipReason: "could-not-run",
+        details: { missingInput: "promptSelection" },
+      });
       // The output-schema check runs on this revision, lists the tools, and
       // finds that none declares an outputSchema.
       expect(

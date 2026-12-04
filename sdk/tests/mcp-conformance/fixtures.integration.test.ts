@@ -56,6 +56,8 @@ interface FixtureServerOptions {
   regionResult?: Record<string, unknown>;
   /** What `prompts/get` returns. */
   promptResult?: Record<string, unknown>;
+  /** Reject all protocol requests before the server sees them. */
+  loginRequired?: boolean;
   /** Record every method the server was asked for. */
   calls?: string[];
   /** Record the original prompts/get request parameters. */
@@ -69,6 +71,13 @@ interface FixtureServerOptions {
 async function serveFixtureServer(options: FixtureServerOptions) {
   const protocolVersion = options.protocolVersion ?? MODERN;
   const server = http.createServer((req, res) => {
+    if (options.loginRequired) {
+      res.writeHead(401, {
+        "Content-Type": "application/json",
+        "WWW-Authenticate": 'Bearer realm="mcp"',
+      }).end(JSON.stringify({ error: "refused" }));
+      return;
+    }
     void (async () => {
       const parsed = await readJsonRpcBody(req, res);
       if (!parsed) return;
@@ -404,6 +413,151 @@ describe("prompt-image-data-base64 on the real client wire", () => {
     } finally {
       h.close();
     }
+  });
+});
+
+describe.each(VERSIONS)("prompt embedded resource MIME presence on %s", (protocolVersion) => {
+  const id: MCPCheckId = "prompt-embedded-resource-mime-type";
+
+  it.each([
+    ["P1", { mimeType: "text/plain" }, "passed", undefined],
+    ["F1", {}, "failed", undefined],
+    ["nonstandard MIME string", { mimeType: "custom-type" }, "passed", undefined],
+    ["blank MIME string", { mimeType: " \t " }, "failed", undefined],
+    ["nonstring MIME type", { mimeType: 42 }, "failed", undefined],
+    ["unrelated schema error", { uri: 42 }, "skipped", "could-not-run"],
+    [
+      "MIME type and unrelated schema errors",
+      { uri: 42, mimeType: 42 },
+      "skipped",
+      "could-not-run",
+    ],
+    ["S1", undefined, "skipped", "not-applicable"],
+  ] as const)(
+    "grades %s from the normal prompts/get result",
+    async (_case, resourceFields, status, skipReason) => {
+      const calls: string[] = [];
+      const promptRequests: Array<Record<string, unknown>> = [];
+      const url = await serveFixtureServer({
+        calls,
+        promptRequests,
+        protocolVersion,
+        promptResult: resourceFields && {
+          messages: [
+            {
+              role: "user",
+              content: {
+                type: "resource",
+                resource: {
+                  uri: "hello://resource",
+                  text: "Hello",
+                  ...resourceFields,
+                },
+              },
+            },
+          ],
+        },
+      });
+      const result = await new MCPConformanceTest({
+        serverUrl: url,
+        protocolVersion,
+        checkTimeout: 5_000,
+        checkIds: [id],
+        readinessIds: [],
+        __suppressTelemetry: true,
+        fixtures: { promptGets: [{ promptName: "legacy-fallback" }] },
+        promptOverrides: {
+          [id]: { promptName: "hello-prompt", arguments: { name: "Ada" } },
+        },
+      }).run();
+      const check = byId(result.checks, id);
+
+      expect(check.title).toBe("Prompt Embedded Resource MIME Type Present");
+      expect(check.status).toBe(status);
+      expect(check.skipReason).toBe(skipReason);
+      expect(result.outcome).toBe(
+        skipReason === "could-not-run"
+          ? "incomplete"
+          : status === "failed"
+            ? "failed"
+            : "passed",
+      );
+      expect(calls).toContain("prompts/get:hello-prompt");
+      expect(promptRequests).toMatchObject([
+        { name: "hello-prompt", arguments: { name: "Ada" } },
+      ]);
+      if (status === "failed") {
+        expect(check.details).toMatchObject({
+          missingMimeType: [{ promptName: "hello-prompt", messageIndex: 0 }],
+        });
+      }
+    },
+  );
+
+  it.each([true, false])(
+    "distinguishes a login wall from missing selection (login required: %s)",
+    async (loginRequired) => {
+      const calls: string[] = [];
+      const url = await serveFixtureServer({ protocolVersion, calls, loginRequired });
+      const result = await new MCPConformanceTest({
+        serverUrl: url,
+        protocolVersion,
+        checkTimeout: 5_000,
+        checkIds: [id],
+        readinessIds: [],
+        __suppressTelemetry: true,
+      }).run();
+
+      expect(byId(result.checks, id)).toMatchObject({
+        status: "skipped",
+        skipReason: "could-not-run",
+        details: { missingInput: loginRequired ? "login" : "promptSelection" },
+      });
+      expect(result.outcome).toBe("incomplete");
+      expect(calls).not.toContainEqual(expect.stringMatching(/^prompts\/get/));
+    },
+  );
+
+  it("grades every embedded resource when using legacy prompt fixtures", async () => {
+    const calls: string[] = [];
+    const url = await serveFixtureServer({
+      calls,
+      protocolVersion,
+      promptResult: {
+        messages: [
+          { role: "user", content: { type: "text", text: "Hello" } },
+          {
+            role: "assistant",
+            content: {
+              type: "resource",
+              resource: { uri: "hello://one", mimeType: "text/plain", text: "Hello" },
+            },
+          },
+          {
+            role: "assistant",
+            content: {
+              type: "resource",
+              resource: { uri: "hello://two", text: "Hello" },
+            },
+          },
+        ],
+      },
+    });
+    const result = await new MCPConformanceTest({
+      serverUrl: url,
+      protocolVersion,
+      checkIds: [id],
+      readinessIds: [],
+      __suppressTelemetry: true,
+      fixtures: { promptGets: [{ promptName: "legacy-fallback" }] },
+    }).run();
+    expect(calls).toContain("prompts/get:legacy-fallback");
+    expect(byId(result.checks, id)).toMatchObject({
+      status: "failed",
+      details: {
+        missingMimeType: [{ promptName: "legacy-fallback", messageIndex: 2 }],
+      },
+    });
   });
 });
 

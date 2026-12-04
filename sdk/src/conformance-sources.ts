@@ -76,6 +76,9 @@ export const PROTOCOL_CHECK_SOURCES = {
   },
   "prompts-list": bothEras("/server/prompts#listing-prompts"),
   "prompt-image-data-base64": bothEras("/server/prompts"),
+  "prompt-embedded-resource-mime-type": bothEras(
+    "/server/prompts#embedded-resources",
+  ),
   "resources-list": bothEras("/server/resources#listing-resources"),
   "protocol-invalid-method-error": {
     legacy: `${LEGACY_SPEC}/basic/index#error-responses`,

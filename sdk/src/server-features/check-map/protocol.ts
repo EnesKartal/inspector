@@ -29,6 +29,7 @@ export const PROTOCOL_CHECK_FEATURES = {
   "tools-x-mcp-header-declarations-valid": ["transport-behavior.x-mcp-header"],
   "prompts-list": ["prompts.list"],
   "prompt-image-data-base64": ["prompts.get"],
+  "prompt-embedded-resource-mime-type": ["prompts.get"],
   "resources-list": ["resources.list"],
   // Method-not-found is generic JSON-RPC error handling; no catalog row owns it.
   "protocol-invalid-method-error": "excluded",

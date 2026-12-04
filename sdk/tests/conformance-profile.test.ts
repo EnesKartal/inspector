@@ -32,13 +32,15 @@ describe("conformance profile manifest", () => {
     expect(unknown).toEqual([]);
   });
 
-  it("scores exactly the 42 checks of v2026-12-03.2", () => {
+  it("scores exactly the 43 checks of v2026-12-03.3", () => {
     // v2026-12-03.1 promotes the S005 logging capability declaration check;
-    // v2026-12-03.2 the S007 declared list answered check.
-    expect(PROFILE.version).toBe("2026-12-03.2");
-    expect(PROFILE.scored).toHaveLength(42);
+    // v2026-12-03.2 adds S007 declared list answered; v2026-12-03.3 adds
+    // embedded resource MIME presence.
+    expect(PROFILE.version).toBe("2026-12-03.3");
+    expect(PROFILE.scored).toHaveLength(43);
     expect(PROFILE.scored).toContain("logging-capability-declared");
     expect(PROFILE.scored).toContain("modern-declared-list-answered");
+    expect(PROFILE.scored).toContain("prompt-embedded-resource-mime-type");
   });
 
   it("no longer scores the check that graded a client rule", () => {
